@@ -1,0 +1,22 @@
+# 编译/构建产物
+*.exe
+*.o
+*.obj
+*.axf
+*.hex
+*.bin
+*.out
+Output/
+build/
+Debug/
+Release/
+
+# WorkBuddy 项目数据（非项目源码）
+.workbuddy/
+
+# 系统/编辑器临时文件
+*.log
+*.tmp
+Thumbs.db
+Desktop.ini
+.DS_Store
