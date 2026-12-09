@@ -7,21 +7,29 @@ void KEY_GPIO_Config(void)
 {
     GPIO_InitTypeDef GPIO_InitStructure;
 
-    RCC_APB2PeriphClockCmd(KEY1_CLK, ENABLE);
+    RCC_APB2PeriphClockCmd(KEY1_CLK | KEY2_CLK, ENABLE);
+
+    GPIO_InitStructure.GPIO_Mode = GPIO_Mode_IN_FLOATING;
 
     GPIO_InitStructure.GPIO_Pin = KEY1_PIN;
-    GPIO_InitStructure.GPIO_Mode = GPIO_Mode_IN_FLOATING;
     GPIO_Init(KEY1_PORT, &GPIO_InitStructure);
+
+    GPIO_InitStructure.GPIO_Pin = KEY2_PIN;
+    GPIO_Init(KEY2_PORT, &GPIO_InitStructure);
 }
 
-/* 按键扫描：按下返回 KEY_ON，否则返回 KEY_OFF
- * 带松手检测，长按只触发一次
- */
+/* 非阻塞读取：按住返回 KEY_ON，否则 KEY_OFF */
+uint8_t KEY_Press(GPIO_TypeDef* GPIOx, uint16_t GPIO_Pin)
+{
+    return (GPIO_ReadInputDataBit(GPIOx, GPIO_Pin) == SET) ? KEY_ON : KEY_OFF;
+}
+
+/* 阻塞式按键扫描：按下后等松手，长按只触发一次 */
 uint8_t KEY_Scan(GPIO_TypeDef* GPIOx, uint16_t GPIO_Pin)
 {
-    if (GPIO_ReadInputDataBit(GPIOx, GPIO_Pin) == KEY_ON)
+    if (GPIO_ReadInputDataBit(GPIOx, GPIO_Pin) == SET)
     {
-        while (GPIO_ReadInputDataBit(GPIOx, GPIO_Pin) == KEY_ON);  /* 松手检测 */
+        while (GPIO_ReadInputDataBit(GPIOx, GPIO_Pin) == SET);  /* 松手检测 */
         return KEY_ON;
     }
     return KEY_OFF;

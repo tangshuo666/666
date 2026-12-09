@@ -16,22 +16,27 @@ void BEEP_GPIO_Config(void)
     BEEP_OFF();
 }
 
-/* 鸣叫 ms 毫秒：输出约 2kHz 方波驱动无源蜂鸣器
- * 诊断确认指南者板载蜂鸣器为无源型：给直流电平只会"咔"一声，
- * 必须输出振荡方波才能持续发声。每半周期 250us -> 约 2kHz。
- */
+/* 非阻塞方波：翻转 PA8 + 延时半周期 250us => 约 2kHz。
+ * 用软件延时生成，不使用任何定时器。
+ * 主循环按住 K2 时反复调用，松开调 BEEP_OFF()。 */
+void BEEP_Tone(void)
+{
+    if (GPIO_ReadOutputDataBit(BEEP_PORT, BEEP_PIN) == Bit_SET)
+        GPIO_ResetBits(BEEP_PORT, BEEP_PIN);
+    else
+        GPIO_SetBits(BEEP_PORT, BEEP_PIN);
+    Delay_us(250);
+}
+
+/* 阻塞式鸣叫 ms 毫秒：循环调用方波，结束后关闭 */
 void BEEP_Beep(uint32_t ms)
 {
     uint32_t i;
-    uint32_t cycles = ms * 2;   /* 2kHz: 每周期 500us, 每 ms 约 2 个周期 */
+    uint32_t cycles = ms * 2;   /* 2kHz: 每 ms 约 2 个周期 */
 
     for (i = 0; i < cycles; i++)
     {
-        GPIO_SetBits(BEEP_PORT, BEEP_PIN);
-        Delay_us(250);
-        GPIO_ResetBits(BEEP_PORT, BEEP_PIN);
-        Delay_us(250);
+        BEEP_Tone();
     }
-
     BEEP_OFF();
 }

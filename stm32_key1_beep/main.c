@@ -1,40 +1,40 @@
 #include "stm32f10x.h"
+#include "bsp_key.h"
+#include "bsp_beep.h"
 #include "bsp_rgb.h"
 #include "bsp_delay.h"
 
-/* RGB 彩灯循环：红、绿、蓝、红绿、红蓝、绿蓝、红绿蓝
- * 颜色用 bsp_rgb.h 里的位标志组合，每色亮 1 秒，切换间短暂全灭。
+/* 野火指南者 —— 按键控制 LED 与蜂鸣器（不使用任何定时器）
+ *
+ *   按住 K1 (PA0)  -> RGB 灯全亮（白色）
+ *   松开 K1        -> RGB 灯熄灭
+ *   按住 K2 (PC13) -> 蜂鸣器响（软件方波）
+ *   松开 K2        -> 蜂鸣器停
+ *
+ * 两个按键在同一个 while 循环里同时扫描，按住期间持续响应，
+ * 延时全部由纯软件空循环实现（Delay_us/Delay_ms），
+ * 不使用 SysTick，也不使用 TIM2/3/4 等任何硬件定时器。
  */
-static const uint8_t COLOR_SEQ[7] = {
-    RGB_RED,                                   /* 红 */
-    RGB_GREEN,                                 /* 绿 */
-    RGB_BLUE,                                  /* 蓝 */
-    RGB_RED | RGB_GREEN,                       /* 红绿 = 黄 */
-    RGB_RED | RGB_BLUE,                        /* 红蓝 = 品红 */
-    RGB_GREEN | RGB_BLUE,                      /* 绿蓝 = 青 */
-    RGB_RED | RGB_GREEN | RGB_BLUE             /* 红绿蓝 = 白 */
-};
-#define COLOR_COUNT  (sizeof(COLOR_SEQ) / sizeof(COLOR_SEQ[0]))
-
-#define COLOR_MS     1000    /* 每种颜色点亮时长 */
-#define BLANK_MS     150     /* 切换时全灭间隔，便于区分 */
-
 int main(void)
 {
-    uint8_t i;
-
     /* 野火模板启动文件已调用 SystemInit()，系统时钟 72MHz */
     Delay_Init();
+    KEY_GPIO_Config();     /* K1=PA0, K2=PC13 浮空输入 */
     RGB_GPIO_Config();     /* PB5/PB0/PB1 推挽输出，初始全灭 */
+    BEEP_GPIO_Config();    /* PA8 推挽输出，初始关闭 */
 
     while (1)
     {
-        for (i = 0; i < COLOR_COUNT; i++)
-        {
-            RGB_SetColor(COLOR_SEQ[i]);   /* 点亮当前颜色 */
-            Delay_ms(COLOR_MS);
-            RGB_SetColor(0);              /* 全灭，形成间隔 */
-            Delay_ms(BLANK_MS);
-        }
+        /* ---- K1 控制 RGB LED：按住亮、松开灭 ---- */
+        if (KEY_Press(KEY1_PORT, KEY1_PIN) == KEY_ON)
+            RGB_SetColor(RGB_WHITE);      /* 红绿蓝全亮 = 白 */
+        else
+            RGB_SetColor(0);              /* 全灭 */
+
+        /* ---- K2 控制蜂鸣器：按住响、松开停 ---- */
+        if (KEY_Press(KEY2_PORT, KEY2_PIN) == KEY_ON)
+            BEEP_Tone();                  /* 翻转一次 PA8，产生方波 */
+        else
+            BEEP_OFF();
     }
 }
