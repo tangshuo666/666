@@ -1,0 +1,28 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "编译蜂鸣器程序",
+      "type": "shell",
+      "command": "C:/Program Files (x86)/Dev-Cpp/MinGW64/bin/g++.exe",
+      "args": [
+        "-g",
+        "${workspaceFolder}/buzzer_beep.cpp",
+        "-o",
+        "${workspaceFolder}/buzzer_beep.exe"
+      ],
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "编译并运行",
+      "dependsOn": "编译蜂鸣器程序",
+      "type": "shell",
+      "command": "${workspaceFolder}/buzzer_beep.exe",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    }
+  ]
+}

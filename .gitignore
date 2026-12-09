@@ -1,6 +1,9 @@
 # Compilation output directories
 Output/
 Listing/
+build/
+Debug/
+Release/
 
 # Keil project files
 *.uvopt
@@ -25,6 +28,8 @@ Listing/
 *.hex
 *.axf
 *.bin
+*.exe
+*.out
 
 # Log files
 *.log
@@ -47,15 +52,19 @@ keilkill.bat
 *.tmp
 *.temp
 
-# IDE specific files
+# IDE / editor files
 .idea/
 .vscode/
 *.swp
 *.swo
 *~
 
+# WorkBuddy 项目数据（非项目源码）
+.workbuddy/
+
 # OS generated files
 Thumbs.db
+Desktop.ini
 .DS_Store
 .DS_Store?
 ._*
