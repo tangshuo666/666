@@ -335,7 +335,7 @@ def main():
         print('[失败] 校验失败'); ser.close(); return 5
     jump_to_app(ser, dtr_boot)
     ser.close()
-    print('[完成] 烧录成功！上电响一声自检，按 K1 响两短一长三声。')
+    print('[完成] 烧录成功！当前固件功能请见源码 main.c 注释。')
     return 0
 
 
