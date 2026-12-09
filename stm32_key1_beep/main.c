@@ -4,19 +4,22 @@
 #include "bsp_rgb.h"
 #include "bsp_delay.h"
 
-/* 野火指南者 —— 按键控制 LED 与蜂鸣器（不使用任何定时器）
+/* 野火指南者 —— 按键触发式控制 LED 与蜂鸣器（不使用任何定时器）
  *
- *   按住 K1 (PA0)  -> RGB 灯全亮（白色）
- *   松开 K1        -> RGB 灯熄灭
- *   按住 K2 (PC13) -> 蜂鸣器响（软件方波）
- *   松开 K2        -> 蜂鸣器停
+ *   按一下 K1 (PA0)   -> RGB 灯亮/灭状态翻转
+ *   按一下 K2 (PC13)  -> 蜂鸣器响/停状态翻转
  *
- * 两个按键在同一个 while 循环里同时扫描，按住期间持续响应，
- * 延时全部由纯软件空循环实现（Delay_us/Delay_ms），
- * 不使用 SysTick，也不使用 TIM2/3/4 等任何硬件定时器。
+ * 非阻塞边沿检测（带软件消抖），一次完整"按下-松手"触发一次。
+ * 蜂鸣器响时用软件方波持续驱动，不与按键扫描互相阻塞。
+ * 延时全部由纯软件空循环实现，不使用 SysTick 或任何 TIM 定时器。
  */
 int main(void)
 {
+    KEY_State_t k1_state = {0, 0};
+    KEY_State_t k2_state = {0, 0};
+    uint8_t led_on  = 0;     /* RGB 灯当前状态 */
+    uint8_t beep_on = 0;     /* 蜂鸣器当前状态 */
+
     /* 野火模板启动文件已调用 SystemInit()，系统时钟 72MHz */
     Delay_Init();
     KEY_GPIO_Config();     /* K1=PA0, K2=PC13 浮空输入 */
@@ -25,15 +28,19 @@ int main(void)
 
     while (1)
     {
-        /* ---- K1 控制 RGB LED：按住亮、松开灭 ---- */
-        if (KEY_Press(KEY1_PORT, KEY1_PIN) == KEY_ON)
-            RGB_SetColor(RGB_WHITE);      /* 红绿蓝全亮 = 白 */
-        else
-            RGB_SetColor(0);              /* 全灭 */
+        /* ---- K1：按一下切换 LED 亮灭 ---- */
+        if (KEY_Click(KEY1_PORT, KEY1_PIN, &k1_state) == KEY_ON)
+        {
+            led_on = !led_on;
+            RGB_SetColor(led_on ? RGB_WHITE : 0);
+        }
 
-        /* ---- K2 控制蜂鸣器：按住响、松开停 ---- */
-        if (KEY_Press(KEY2_PORT, KEY2_PIN) == KEY_ON)
-            BEEP_Tone();                  /* 翻转一次 PA8，产生方波 */
+        /* ---- K2：按一下切换蜂鸣器响停 ---- */
+        if (KEY_Click(KEY2_PORT, KEY2_PIN, &k2_state) == KEY_ON)
+            beep_on = !beep_on;
+
+        if (beep_on)
+            BEEP_Tone();              /* 持续输出方波，保持发声 */
         else
             BEEP_OFF();
     }
