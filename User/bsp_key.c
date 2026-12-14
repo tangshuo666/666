@@ -1,16 +1,61 @@
 #include "bsp_key.h"
 #include "bsp_delay.h"
 
-#define KEY_DEBOUNCE_CNT  20    /* 消抖次数（按主循环调用次数计）*/
+/* 中断里置位、主循环取走的“按一下”事件标志 */
+static volatile uint8_t s_key_event[2] = {0, 0};
 
-/* 按键 GPIO 初始化：浮空输入
- * 指南者 K1(PA0)/K2(PC13) 外部电路已下拉，按下接 3.3V 为高电平
+#define KEY_DEBOUNCE_MS  20    /* 软件消抖时间 */
+
+/* K1(PA0) -> EXTI0 */
+void EXTI0_IRQHandler(void)
+{
+    if (EXTI_GetITStatus(KEY1_EXTI_LINE) != RESET)
+    {
+        EXTI_ClearITPendingBit(KEY1_EXTI_LINE);
+
+        /* 关闭本中断线，防止抖动期间重复进入 */
+        EXTI->IMR &= (uint32_t)~KEY1_EXTI_LINE;
+        Delay_ms(KEY_DEBOUNCE_MS);          /* 纯软件延时，不使用定时器 */
+
+        /* 抖动结束后仍为高电平，才算一次有效按下 */
+        if (GPIO_ReadInputDataBit(KEY1_PORT, KEY1_PIN) == SET)
+            s_key_event[KEY1] = 1;
+
+        /* 清掉消抖期间累积的挂起位，再重新使能 */
+        EXTI_ClearITPendingBit(KEY1_EXTI_LINE);
+        EXTI->IMR |= KEY1_EXTI_LINE;
+    }
+}
+
+/* K2(PC13) -> EXTI13，与 EXTI10~15 共用本向量 */
+void EXTI15_10_IRQHandler(void)
+{
+    if (EXTI_GetITStatus(KEY2_EXTI_LINE) != RESET)
+    {
+        EXTI_ClearITPendingBit(KEY2_EXTI_LINE);
+
+        EXTI->IMR &= (uint32_t)~KEY2_EXTI_LINE;
+        Delay_ms(KEY_DEBOUNCE_MS);
+
+        if (GPIO_ReadInputDataBit(KEY2_PORT, KEY2_PIN) == SET)
+            s_key_event[KEY2] = 1;
+
+        EXTI_ClearITPendingBit(KEY2_EXTI_LINE);
+        EXTI->IMR |= KEY2_EXTI_LINE;
+    }
+}
+
+/* 按键 GPIO + 外部中断初始化
+ * 指南者 K1(PA0)/K2(PC13) 外部电路已下拉，按下接 3.3V 为高电平，
+ * 故采用上升沿触发。AFIO 时钟必须打开才能把 GPIO 映射到 EXTI 线。
  */
-void KEY_GPIO_Config(void)
+void KEY_EXTI_Config(void)
 {
     GPIO_InitTypeDef GPIO_InitStructure;
+    EXTI_InitTypeDef EXTI_InitStructure;
+    NVIC_InitTypeDef NVIC_InitStructure;
 
-    RCC_APB2PeriphClockCmd(KEY1_CLK | KEY2_CLK, ENABLE);
+    RCC_APB2PeriphClockCmd(KEY1_CLK | KEY2_CLK | RCC_APB2Periph_AFIO, ENABLE);
 
     GPIO_InitStructure.GPIO_Mode = GPIO_Mode_IN_FLOATING;
 
@@ -19,64 +64,42 @@ void KEY_GPIO_Config(void)
 
     GPIO_InitStructure.GPIO_Pin = KEY2_PIN;
     GPIO_Init(KEY2_PORT, &GPIO_InitStructure);
+
+    /* PA0 -> EXTI0 */
+    GPIO_EXTILineConfig(GPIO_PortSourceGPIOA, GPIO_PinSource0);
+    EXTI_InitStructure.EXTI_Line    = KEY1_EXTI_LINE;
+    EXTI_InitStructure.EXTI_Mode    = EXTI_Mode_Interrupt;
+    EXTI_InitStructure.EXTI_Trigger = EXTI_Trigger_Rising;
+    EXTI_InitStructure.EXTI_LineCmd = ENABLE;
+    EXTI_Init(&EXTI_InitStructure);
+
+    /* PC13 -> EXTI13 */
+    GPIO_EXTILineConfig(GPIO_PortSourceGPIOC, GPIO_PinSource13);
+    EXTI_InitStructure.EXTI_Line    = KEY2_EXTI_LINE;
+    EXTI_Init(&EXTI_InitStructure);
+
+    NVIC_PriorityGroupConfig(NVIC_PriorityGroup_2);
+
+    NVIC_InitStructure.NVIC_IRQChannel = KEY1_IRQn;
+    NVIC_InitStructure.NVIC_IRQChannelPreemptionPriority = 1;
+    NVIC_InitStructure.NVIC_IRQChannelSubPriority = 1;
+    NVIC_InitStructure.NVIC_IRQChannelCmd = ENABLE;
+    NVIC_Init(&NVIC_InitStructure);
+
+    NVIC_InitStructure.NVIC_IRQChannel = KEY2_IRQn;   /* EXTI15_10_IRQn */
+    NVIC_Init(&NVIC_InitStructure);
 }
 
-/* 非阻塞读取：按住返回 KEY_ON，否则 KEY_OFF */
-uint8_t KEY_Press(GPIO_TypeDef* GPIOx, uint16_t GPIO_Pin)
+/* 主循环取走一次按键事件（读后清零，保证一次按下只触发一次）*/
+uint8_t KEY_TakeEvent(uint8_t key)
 {
-    return (GPIO_ReadInputDataBit(GPIOx, GPIO_Pin) == SET) ? KEY_ON : KEY_OFF;
-}
-
-/* 阻塞式按键扫描：按下后等松手，长按只触发一次 */
-uint8_t KEY_Scan(GPIO_TypeDef* GPIOx, uint16_t GPIO_Pin)
-{
-    if (GPIO_ReadInputDataBit(GPIOx, GPIO_Pin) == SET)
+    if (key == KEY1 || key == KEY2)
     {
-        while (GPIO_ReadInputDataBit(GPIOx, GPIO_Pin) == SET);  /* 松手检测 */
-        return KEY_ON;
-    }
-    return KEY_OFF;
-}
-
-/* 非阻塞触发式：检测完整的一次"按下-松手"。
- * 状态机不阻塞主循环，所以蜂鸣器方波可以持续输出。
- * 消抖用软件延时，不使用定时器。
- * 用法：每个按键定义一个 KEY_State_t 变量并传入（初值 0 即可）。
- */
-uint8_t KEY_Click(GPIO_TypeDef* GPIOx, uint16_t GPIO_Pin, KEY_State_t* st)
-{
-    uint8_t pressed = (GPIO_ReadInputDataBit(GPIOx, GPIO_Pin) == SET);
-
-    if (st->state == 0)             /* 等待按下 */
-    {
-        if (pressed)
+        if (s_key_event[key])
         {
-            if (st->cnt < KEY_DEBOUNCE_CNT)
-                st->cnt++;
-            if (st->cnt >= KEY_DEBOUNCE_CNT)
-            {
-                st->cnt = 0;
-                st->state = 1;      /* 确认按下 -> 等待松手 */
-            }
+            s_key_event[key] = 0;
+            return 1;
         }
-        else
-            st->cnt = 0;            /* 未稳定按下，清零重来 */
     }
-    else                            /* 等待松手 */
-    {
-        if (!pressed)
-        {
-            if (st->cnt < KEY_DEBOUNCE_CNT)
-                st->cnt++;
-            if (st->cnt >= KEY_DEBOUNCE_CNT)
-            {
-                st->cnt = 0;
-                st->state = 0;      /* 确认松手 -> 回到等待按下 */
-                return KEY_ON;      /* 一次完整点击 */
-            }
-        }
-        else
-            st->cnt = 0;
-    }
-    return KEY_OFF;
+    return 0;
 }
