@@ -3,11 +3,14 @@
 
 #include "stm32f10x.h"
 
-/* 纯软件空循环延时：不使用 SysTick，也不使用任何 TIM 定时器。
- * 依赖 SystemInit() 把系统时钟设为 72MHz（与定时器无关，仅主频）。
- * 精度要求不高，仅供按键扫描与蜂鸣器方波使用。
+/* 时基：SysTick 每 1ms 中断一次，维护一个 32 位毫秒计数器。
+ * 不使用任何 TIM 定时器。SysTick 属于 Cortex-M3 内核定时器，
+ * 用于产生精准的 1ms 时基，红绿灯 500ms 闪烁由它计时。
  */
-void Delay_Init(void);
+void Delay_Init(void);                 /* 初始化 SysTick 1ms 时基 */
+uint32_t SysTick_GetTick(void);        /* 返回上电以来的毫秒数 */
+
+/* 纯软件空循环延时（不依赖 SysTick，用于蜂鸣器方波等短延时） */
 void Delay_ms(uint32_t nms);
 void Delay_us(uint32_t nus);
 

@@ -8,6 +8,9 @@
  * 低 4 位小数 0x1 (1/16=0.0625)，高 12 位整数 0x27 (39) */
 #define USART1_BRR_115200  0x271
 
+/* 串口中断收到的命令字符（主循环取走） */
+static volatile uint8_t s_rx_cmd = 0;
+
 void USART1_DebugInit(void)
 {
     GPIO_InitTypeDef GPIO_InitStructure;
@@ -50,7 +53,19 @@ void USART1_SendString(const char *str)
     }
 }
 
-/* USART1 接收中断：收到什么就原样发回什么（回显） */
+/* 取走一个命令字符：读后清零，保证一次按键只响应一次 */
+uint8_t USART1_GetCmd(void)
+{
+    uint8_t c = 0;
+    if (s_rx_cmd)
+    {
+        c = s_rx_cmd;
+        s_rx_cmd = 0;
+    }
+    return c;
+}
+
+/* USART1 接收中断：原样回显，并把收到的字符保存为命令 */
 void USART1_IRQHandler(void)
 {
     uint8_t data;
@@ -59,5 +74,6 @@ void USART1_IRQHandler(void)
     {
         data = (uint8_t)DEBUG_USARTx->DR;   /* 读 DR 清 RXNE */
         USART1_SendByte(data);              /* 回显给电脑 */
+        s_rx_cmd = data;                    /* 交给主循环解析命令 */
     }
 }

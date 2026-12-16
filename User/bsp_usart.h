@@ -19,5 +19,7 @@
 void USART1_DebugInit(void);
 void USART1_SendByte(uint8_t byte);
 void USART1_SendString(const char *str);
+/* 取走一个接收到的命令字符：无命令返回 0，有则返回该字符并清空 */
+uint8_t USART1_GetCmd(void);
 
 #endif /* __BSP_USART_H */
