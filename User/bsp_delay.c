@@ -1,29 +1,43 @@
 #include "bsp_delay.h"
 
-/* SysTick 毫秒计数器，中断里自增，主循环读取 */
-static volatile uint32_t s_ms_ticks = 0;
+/* 引入 FreeRTOS 后 SysTick 由内核管理，本文件不再定义 SysTick_Handler，
+ * 也不再调用 SysTick_Config()。毫秒级延时统一用 FreeRTOS 的 vTaskDelay。 */
 
-/* SysTick 中断服务函数：每 1ms 进入一次 */
-void SysTick_Handler(void)
+/* DWT (Data Watchpoint and Trace) 周期计数器：Cortex-M3 自带，
+ * 与 SysTick 完全独立，72MHz 下每周期 1/72MHz ≈ 13.9ns，适合单总线精确延时。
+ * 本工程老版 CMSIS 无 DWT 结构体定义，直接用寄存器地址访问。 */
+#define DWT_CTRL      (*(volatile uint32_t *)0xE0001000UL)
+#define DWT_CYCCNT    (*(volatile uint32_t *)0xE0001004UL)
+#define DEMCR         (*(volatile uint32_t *)0xE000EDFCUL)
+#define DEMCR_TRCENA  (1UL << 24)
+#define DWT_CYCCNTENA (1UL << 0)
+
+static uint8_t s_dwt_ready = 0;
+
+void DWT_Delay_Init(void)
 {
-    s_ms_ticks++;
+    DEMCR |= DEMCR_TRCENA;          /* 使能 DWT 外设 */
+    DWT_CYCCNT = 0;                 /* 清零周期计数器 */
+    DWT_CTRL |= DWT_CYCCNTENA;      /* 使能周期计数器从 0 计数 */
+    s_dwt_ready = 1;
 }
 
-/* 初始化 SysTick：SystemCoreClock=72MHz，重装值 = 72000-1 => 1ms 中断 */
-void Delay_Init(void)
+/* 基于 DWT_CYCCNT 的精确 us 延时（轮询，不关中断、不动 SysTick） */
+void DWT_Delay_us(uint32_t us)
 {
-    SysTick_Config(SystemCoreClock / 1000);
+    uint32_t start, elapsed, ticks;
+
+    if (!s_dwt_ready) DWT_Delay_Init();
+
+    ticks = us * (SystemCoreClock / 1000000UL);
+    start = DWT_CYCCNT;
+    do
+    {
+        elapsed = DWT_CYCCNT - start;   /* 利用 uint32 自然回绕 */
+    } while (elapsed < ticks);
 }
 
-uint32_t SysTick_GetTick(void)
-{
-    return s_ms_ticks;
-}
-
-/* 纯软件空循环延时（不依赖 SysTick），用于蜂鸣器方波等短延时。
- * 72MHz 主频下校准：内层 volatile 循环约 9 次 ≈ 1us。
- * volatile 防止编译器把空循环优化掉。
- */
+/* 纯软件空循环延时（保留给蜂鸣器方波等非精确场合；volatile 防止被优化） */
 void Delay_us(uint32_t nus)
 {
     volatile uint32_t i;

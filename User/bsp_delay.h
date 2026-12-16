@@ -3,15 +3,16 @@
 
 #include "stm32f10x.h"
 
-/* 时基：SysTick 每 1ms 中断一次，维护一个 32 位毫秒计数器。
- * 不使用任何 TIM 定时器。SysTick 属于 Cortex-M3 内核定时器，
- * 用于产生精准的 1ms 时基，红绿灯 500ms 闪烁由它计时。
- */
-void Delay_Init(void);                 /* 初始化 SysTick 1ms 时基 */
-uint32_t SysTick_GetTick(void);        /* 返回上电以来的毫秒数 */
+/* 说明：引入 FreeRTOS 后，SysTick 由 FreeRTOS 内核独占作为 1ms tick，
+ * 本模块不再配置/占用 SysTick。需要毫秒级阻塞请用 FreeRTOS 的 vTaskDelay。 */
 
-/* 纯软件空循环延时（不依赖 SysTick，用于蜂鸣器方波等短延时） */
-void Delay_ms(uint32_t nms);
+/* 裸机软件空循环延时（无需定时器，仅用于极短等待；任务中优先用 vTaskDelay） */
 void Delay_us(uint32_t nus);
+void Delay_ms(uint32_t nms);
+
+/* DWT 周期计数器精确 us 延时：独立于 SysTick，供 DHT11 单总线时序使用。
+ * 使用前调用 DWT_Delay_Init() 使能计数。72MHz 下分辨率约 14ns。 */
+void DWT_Delay_Init(void);
+void DWT_Delay_us(uint32_t us);
 
 #endif /* __BSP_DELAY_H */

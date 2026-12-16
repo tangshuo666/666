@@ -1,8 +1,11 @@
 #include "bsp_dht11.h"
 #include "bsp_delay.h"
+#include "FreeRTOS.h"
+#include "task.h"
 
-/* 基于奥松 DHT11 说明书 2022-12 版 5.3 节时序实现
- * SystemCoreClock=72MHz；SysTick 临时切到 1us 计数做精准延时。
+/* 基于奥松 DHT11 说明书 5.3 节时序实现
+ * SystemCoreClock=72MHz；用 DWT 周期计数器做精确 us 延时（独立于 SysTick）。
+ * 引入 FreeRTOS 后 SysTick 归内核，绝不能在这里重配它。
  *
  * 关键时序（表7）：
  *   Tbe  主机起始拉低 18~30ms        -> 用 20ms
@@ -14,9 +17,6 @@
  *   TH1  数据"1"高电平 68~74us
  *   判定：数据位拉低结束后延时 40us 再读电平，高=1，低=0
  */
-#define DHT11_US_LOAD  (SystemCoreClock / 1000000UL - 1UL)   /* 72-1 */
-#define DHT11_MS_LOAD  (SystemCoreClock / 1000UL - 1UL)      /* 72000-1 */
-
 #define DQ_OUT_0()  GPIO_ResetBits(DHT11_GPIO_PORT, DHT11_GPIO_PIN)
 #define DQ_OUT_1()  GPIO_SetBits(DHT11_GPIO_PORT, DHT11_GPIO_PIN)
 #define DQ_IN()     GPIO_ReadInputDataBit(DHT11_GPIO_PORT, DHT11_GPIO_PIN)
@@ -43,24 +43,9 @@ static void DQ_InPU(void)
 void DHT11_Init(void)
 {
     RCC_APB2PeriphClockCmd(DHT11_GPIO_CLK, ENABLE);
+    DWT_Delay_Init();          /* 使能 DWT 周期计数器 */
     DQ_OutOD();
-    DQ_OUT_1();      /* 开漏输出高 = 释放总线，空闲为高 */
-}
-
-/* 精确 us 延时：SysTick 1us 自由计数（无中断），轮询 VAL */
-static void dht_delay_us(uint32_t us)
-{
-    uint32_t start = SysTick->VAL;
-    uint32_t elapsed = 0, now;
-    const uint32_t period = DHT11_US_LOAD + 1UL;   /* 72 */
-
-    while (elapsed < us)
-    {
-        now = SysTick->VAL;
-        if (now <= start) elapsed += (start - now);
-        else              elapsed += (period - now + start);
-        start = now;
-    }
+    DQ_OUT_1();                /* 开漏输出高 = 释放总线，空闲为高 */
 }
 
 /* 等待 DATA 变为指定电平，带超时（us） */
@@ -68,7 +53,7 @@ static uint8_t dht_wait(uint8_t level, uint32_t timeout_us)
 {
     while (DQ_IN() == level)
     {
-        dht_delay_us(1);
+        DWT_Delay_us(1);
         if (--timeout_us == 0) return 1;
     }
     return 0;
@@ -80,7 +65,7 @@ static uint8_t dht_read_byte(void)
     for (i = 0; i < 8; i++)
     {
         if (dht_wait(0, 200)) break;       /* 等 50us 低电平结束 */
-        dht_delay_us(40);                  /* 40us 后采样：>27us 为 1 */
+        DWT_Delay_us(40);                  /* 40us 后采样：>27us 为 1 */
         dat <<= 1;
         if (DQ_IN() == 1) dat |= 1;
         if (dht_wait(1, 200)) break;       /* 等本 bit 高电平结束 */
@@ -93,18 +78,16 @@ uint8_t DHT11_ReadData(uint8_t *temp, uint8_t *humi)
 {
     uint8_t buf[5], i, fail = 0;
 
-    __disable_irq();
-    SysTick->CTRL = 0;
-    SysTick->LOAD = DHT11_US_LOAD;
-    SysTick->VAL  = 0;
-    SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk | SysTick_CTRL_ENABLE_Msk;  /* 1us 无中断 */
+    /* 单总线时序严格，读取期间关全局中断（约 25ms）；不触碰 SysTick。
+     * taskDISABLE_INTERRUPTS 在 FreeRTOS 下等价于关 BASEPRI/PRIMASK。 */
+    taskDISABLE_INTERRUPTS();
 
     /* 主机发起始信号：拉低 20ms，再释放 30us */
     DQ_OutOD();
     DQ_OUT_0();
-    dht_delay_us(20000);
+    DWT_Delay_us(20000);
     DQ_OUT_1();
-    dht_delay_us(30);
+    DWT_Delay_us(30);
 
     /* 切上拉输入，等从机响应：低 83us + 高 87us */
     DQ_InPU();
@@ -120,12 +103,7 @@ uint8_t DHT11_ReadData(uint8_t *temp, uint8_t *humi)
             fail = 1;
     }
 
-    /* 恢复 SysTick 为 1ms 中断时基 */
-    SysTick->CTRL = 0;
-    SysTick->LOAD = DHT11_MS_LOAD;
-    SysTick->VAL  = 0;
-    SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk | SysTick_CTRL_TICKINT_Msk | SysTick_CTRL_ENABLE_Msk;
-    __enable_irq();
+    taskENABLE_INTERRUPTS();
 
     if (fail) return 1;
     *humi = buf[0];   /* 湿度整数 %RH */
