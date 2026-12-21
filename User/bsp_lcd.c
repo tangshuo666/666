@@ -265,9 +265,10 @@ void LCD_DrawDashboard(void)
     LCD_FillRect(185, 78, 110, 4, LCD_COLOR_RED);
     LCD_ShowString(190, 92, "TEMP:", LCD_COLOR_DARKBLUE, 2);
 
-    /* 触摸坐标区 */
+    /* 触摸坐标 + 步数区（灰条一分为二：左 TP 坐标，右 STEP 步数） */
     LCD_FillRect(10, 135, 300, 30, LCD_COLOR_GRAY);
     LCD_ShowString(20, 143, "TP:", LCD_COLOR_WHITE, 2);
+    LCD_ShowString(180, 143, "STEP:", LCD_COLOR_WHITE, 2);  /* 步数标签 */
 
     /* 左侧触摸键：LED */
     LCD_FillRect(10, 175, 140, 50, LCD_COLOR_RED);
@@ -297,12 +298,29 @@ void LCD_UpdateTemp(uint8_t temp)
 /* 刷新触摸坐标：xx,yy 格式，固定擦除整条 */
 void LCD_UpdateTouch(uint16_t x, uint16_t y)
 {
-    LCD_FillRect(56, 143, 245, 16, LCD_COLOR_GRAY);
+    /* 只擦左半边（x=56~170），别把右侧 STEP 步数擦掉 */
+    LCD_FillRect(56, 143, 114, 16, LCD_COLOR_GRAY);
     LCD_ShowNum(58, 143, (uint8_t)(x / 10), LCD_COLOR_WHITE, 2);
     LCD_ShowNum(82, 143, (uint8_t)(x % 10), LCD_COLOR_WHITE, 2);
     LCD_ShowString(106, 143, ",", LCD_COLOR_WHITE, 2);
     LCD_ShowNum(118, 143, (uint8_t)(y / 10), LCD_COLOR_WHITE, 2);
     LCD_ShowNum(142, 143, (uint8_t)(y % 10), LCD_COLOR_WHITE, 2);
+}
+
+/* 刷新步数：4 位数字，固定擦除 x=242~290 区域 */
+void LCD_UpdateSteps(uint16_t steps)
+{
+    char buf[5];
+    uint16_t n = steps > 9999 ? 9999 : steps;   /* 上限保护 */
+
+    buf[0] = '0' + (n / 1000) % 10;
+    buf[1] = '0' + (n / 100)  % 10;
+    buf[2] = '0' + (n / 10)   % 10;
+    buf[3] = '0' + (n)        % 10;
+    buf[4] = '\0';
+
+    LCD_FillRect(242, 143, 50, 16, LCD_COLOR_GRAY);
+    LCD_ShowString(242, 143, buf, LCD_COLOR_YELLOW, 2);  /* 黄色数字醒目 */
 }
 
 /* 刷新两个触摸按键颜色：开=绿，关=红 */

@@ -525,6 +525,11 @@
               <FileType>1</FileType>
               <FilePath>..\..\User\bsp_touch.c</FilePath>
             </File>
+            <File>
+              <FileName>bsp_pedometer.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\User\bsp_pedometer.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

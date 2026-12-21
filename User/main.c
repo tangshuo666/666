@@ -8,6 +8,7 @@
 #include "bsp_dht11.h"
 #include "bsp_lcd.h"
 #include "bsp_touch.h"
+#include "bsp_pedometer.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "queue.h"
@@ -24,8 +25,10 @@
  *   Task_LCD  (2) : 卡片式仪表盘 + 触摸坐标 + 两个触摸按键
  *
  * 串口命令：1=全亮  2=全灭  3=响  4=停  0=全停（5=恢复自动闪烁，附加）
+ *           6=步数+1  7=步数清零（计步框架测试用，接真传感器后不用手按）
  * 按键：K1 翻转灯、K2 翻转蜂鸣器
  * 触摸：左键 LED 翻转灯、右键 BEEP 翻转蜂鸣器（与串口共用命令队列）
+ * 计步：框架已就绪，传感器接口 Pedo_Poll() 预留空函数，接加速度计后填算法即可
  *===========================================================*/
 
 /* ---------- 命令码 ---------- */
@@ -37,6 +40,8 @@
 #define CMD_LED_TOGGLE   5    /* 翻转灯（K1 / 触摸左键） */
 #define CMD_BEEP_TOGGLE  6    /* 翻转蜂鸣器（K2 / 触摸右键） */
 #define CMD_LED_AUTO     7    /* 恢复自动闪烁（附加命令 5） */
+#define CMD_STEP_ADD     8    /* 步数 +1（串口命令 6，测试用） */
+#define CMD_STEP_RESET   9    /* 步数清零（串口命令 7） */
 
 /* ---------- LED 模式 ---------- */
 #define LED_MODE_AUTO    0
@@ -69,6 +74,15 @@ static void Send2Digit(uint8_t n)
 {
     USART1_SendByte('0' + (n / 10) % 10);
     USART1_SendByte('0' + (n % 10));
+}
+
+/* ---------- 工具：串口打印四位数字（步数用，0000~9999） ---------- */
+static void Send4Digit(uint16_t n)
+{
+    USART1_SendByte('0' + (n / 1000) % 10);
+    USART1_SendByte('0' + (n / 100)  % 10);
+    USART1_SendByte('0' + (n / 10)   % 10);
+    USART1_SendByte('0' + (n)        % 10);
 }
 
 /*===========================================================
@@ -120,6 +134,22 @@ static void vTaskCTRL(void *arg)
                     g_led_mode = LED_MODE_AUTO;
                     break;
 
+                case CMD_STEP_ADD:               /* 串口 6：步数 +1 */
+                    Pedo_AddStep();
+                    taskENTER_CRITICAL();
+                    USART1_SendString("STEP:"); Send4Digit(Pedo_Get());
+                    USART1_SendString("\r\n");
+                    taskEXIT_CRITICAL();
+                    break;
+
+                case CMD_STEP_RESET:             /* 串口 7：步数清零 */
+                    Pedo_Reset();
+                    taskENTER_CRITICAL();
+                    USART1_SendString("STEP:"); Send4Digit(Pedo_Get());
+                    USART1_SendString(" (reset)\r\n");
+                    taskEXIT_CRITICAL();
+                    break;
+
                 default:
                     break;
             }
@@ -160,6 +190,8 @@ static void vTaskUART(void *arg)
                 case '4': Cmd_Send(CMD_BEEP_OFF); break;   /* 停 */
                 case '0': Cmd_Send(CMD_ALL_OFF);  break;   /* 全停 */
                 case '5': Cmd_Send(CMD_LED_AUTO); break;   /* 恢复自动 */
+                case '6': Cmd_Send(CMD_STEP_ADD);   break;  /* 步数 +1 */
+                case '7': Cmd_Send(CMD_STEP_RESET); break;  /* 步数清零 */
                 default: break;
             }
         }
@@ -217,7 +249,7 @@ static void vTaskLED(void *arg)
 static void vTaskDHT(void *arg)
 {
     uint8_t t = 0, h = 0;
-    uint8_t i, ok;
+    uint8_t ok;
     (void)arg;
 
     /* 上电等 2s 让传感器完成初始化，期间保持总线空闲 */
@@ -225,11 +257,10 @@ static void vTaskDHT(void *arg)
 
     for (;;)
     {
-        ok = 0;
-        for (i = 0; i < 2; i++)               /* 说明书建议连续读 2 次取最新 */
-        {
-            if (DHT11_ReadData(&t, &h) == 0) ok = 1;
-        }
+        /* 单次读取即可：本任务每 2s 循环一次，天然满足 DHT11 两次读取间隔 >=2s 的要求。
+         * 之前背靠背连读两次、中间无延时，第二次传感器还没恢复必然失败，
+         * 偶发两次都失败就上报 error，导致成功率偏低。 */
+        ok = (DHT11_ReadData(&t, &h) == 0);
 
         if (ok)
         {
@@ -263,6 +294,7 @@ static void vTaskLCD(void *arg)
 {
     uint16_t x, y;
     uint8_t key, last_key = TOUCH_KEY_NONE;
+    uint16_t last_steps = 0xFFFF;             /* 上电强制刷新一次步数 */
     (void)arg;
 
     LCD_DrawDashboard();                      /* 上电画一次整屏 UI */
@@ -291,6 +323,13 @@ static void vTaskLCD(void *arg)
         else
         {
             last_key = TOUCH_KEY_NONE;        /* 松手后允许下次再按 */
+        }
+
+        /* 步数变化时才重绘，避免每次都刷 */
+        if (Pedo_Get() != last_steps)
+        {
+            last_steps = Pedo_Get();
+            LCD_UpdateSteps(last_steps);
         }
 
         vTaskDelay(pdMS_TO_TICKS(LCD_REFRESH_MS));
@@ -331,6 +370,7 @@ int main(void)
     BEEP_GPIO_Config();
     USART1_DebugInit();
     DHT11_Init();
+    Pedo_Init();                              /* 计步框架：步数清 0 */
     LCD_Init();                               /* FSMC + ILI9341，含背光 */
     TOUCH_Init();                             /* XPT2046 软件 SPI */
 
@@ -341,6 +381,7 @@ int main(void)
     USART1_SendString(" 4=BEEP OFF  0=ALL OFF  5=Auto blink\r\n");
     USART1_SendString(" K1/K2 toggle LED/BEEP; touch keys too\r\n");
     USART1_SendString(" DHT11 (PE6) report every 2s\r\n");
+    USART1_SendString(" 6=STEP+1  7=STEP reset (pedometer frame)\r\n");
     USART1_SendString("=================================\r\n");
 
     /* 创建命令队列：深度 8，元素 1 字节 */

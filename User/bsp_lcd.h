@@ -61,6 +61,7 @@ void LCD_DrawDashboard(void);
 void LCD_UpdateHumidity(uint8_t humi);
 void LCD_UpdateTemp(uint8_t temp);
 void LCD_UpdateTouch(uint16_t x, uint16_t y);
+void LCD_UpdateSteps(uint16_t steps);       /* 刷新步数（灰条右侧 4 位） */
 void LCD_UpdateButtons(uint8_t led_on, uint8_t beep_on);
 
 #endif /* __BSP_LCD_H */
