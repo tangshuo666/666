@@ -7,10 +7,12 @@ Release/
 
 # Keil project files
 *.uvopt
-*.uvprojx
+# 工程文件 .uvprojx 必须进仓库，否则 clone 后缺文件、编译失败
 *.uvgui.*
 *.uvproj.saved_uv4
 *.bak
+*.bak_*
+bak_*/
 
 # Keil generated files
 *.lnp
